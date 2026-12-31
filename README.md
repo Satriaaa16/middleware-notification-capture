@@ -1,133 +1,196 @@
-# Uptime Kuma SRE Middleware (Temporal + Google Chat)
+# Middleware Chat Webhook (Uptime Kuma → Google Chat)
 
-Middleware penerima webhook dari **Uptime Kuma** yang secara otomatis menangkap tampilan visual (*screenshot*) halaman target menggunakan **Puppeteer (Chromium)**, mengunggahnya ke **ImgBB**, dan mengirimkan kartu peringatan insiden (`cardsV2`) ke **Google Chat** dengan mekanisme antrean dan *auto-retry* berbasis **Temporal**.
+Self-hosted webhook middleware powered by **Temporal**, **Node.js**, and **Puppeteer** to reliably receive **Uptime Kuma** alerts, capture a live webpage screenshot, upload it, and deliver clean incident cards to **Google Chat** with built-in retry handling and isolated execution logs.
+
+- **Docker Hub:** `alan1612/middleware-chat-webhook`
+- **Tags:** `latest`, `v1.0.0`
 
 ---
 
-## Arsitektur & Alur Kerja
+## Features
 
-Sistem dipecah menjadi beberapa komponen terpisah agar proses *capture* browser tidak membebani server saat terjadi insiden massal (*alert storm*) dan dapat melanjutkan eksekusi dari titik gagal (*checkpoint*).
+- **Multi-Route Webhook Registry** — Manage multiple Uptime Kuma webhook routes from a single Web Dashboard (`:8080/webhooks`), each with its own Google Chat Webhook URL, slug, and engineer mention.
+- **Auto-Generated Post URL** — One-click copyable endpoint URL (`http://<host>:3000/webhook/<slug>`).
+- **Reliable Queue & Retry (Temporal)** — Alerts are queued via Temporal (`uptime-kuma-sre-queue`) so transient network or screenshot failures are automatically retried.
+- **Automated Screenshot Capture** — Headless Chrome via Puppeteer captures the target URL when an incident occurs.
+- **Custom Incident Card Formatting** — Clean Google Chat cards without cluttered mentions in the header, displaying `Message: Tolong di cek @user.` based on each route's configuration.
+- **Live Tester UI** — Send test alerts directly from `:8080/tester` without waiting for a real downtime event.
+- **Isolated Execution Logs & Auto-Flush** — View per-route logs at `:8080/logs` with automatic SQLite log pruning every 24 hours (default retention: `10` days).
 
-```CLI
-Uptime Kuma (Webhook POST)
-       │
-       ▼
-middle-server.js (Express Receiver - Port 3000)
-       │  ├─ Balas HTTP 200 OK instan ke Uptime Kuma
-       │  └─ Daftarkan tugas ke Temporal Task Queue
-       ▼
-temporal-server (Engine & SQLite State - Port 7233 / UI 8233)
-       │
-       ▼
-worker.js (Temporal Worker - Maks. 2 Chromium paralel)
-       │
-       ▼
-workflows.js (Orkestrasi & Kebijakan Retry)
-       ├──► Step 1: activities.js -> captureAndUpload() (Puppeteer + ImgBB)
-       └──► Step 2: activities.js -> dispatchGoogleChat() (Google Chat cardsV2)
+---
+
+## Architecture
+
+```text
+Uptime Kuma ──(POST /webhook/:slug)──► middleware-app (:3000 Webhook / :8080 Dashboard)
+                                            │
+                                            ├──► SQLite (/app/data/app.db)
+                                            └──► Temporal Server (:7233 / UI :8233)
+                                                       │
+                                                       ▼
+                                            middleware-worker (Puppeteer / Chrome)
+                                                       │
+                                                       ▼
+                                            Google Chat Space (Incident Card + Screenshot)
 ```
 
-## Struktur Direktori
+---
 
-```CLI
-~/javascript/middleware-chat-webhook/
-├── config.json             # Konfigurasi port, webhook Google Chat, API key ImgBB, & mention
-├── middle-server.js        # HTTP server penerima webhook (Temporal Client / Producer)
-├── workflows.js            # Definisi alur kerja deterministik & penyusunan payload cardsV2
-├── activities.js           # Eksekusi I/O: headless Chromium, upload ImgBB, & POST Google Chat
-├── worker.js               # Worker pemroses antrean dengan batas concurrency
-├── ecosystem.config.cjs    # Konfigurasi proses manajemen PM2
-├── temporal-state.db       # Database SQLite penyimpanan state antrean Temporal
-└── package.json            # Dependensi Node.js (ES Module)
+## Quick Start (For Users)
+
+No `git clone`, `npm install`, or manual `chmod` required.
+
+### 1. Create `docker-compose.yml`
+
+```yaml
+services:
+  temporal:
+    image: temporalio/temporal:latest
+    user: "0:0"
+    command: >
+      server start-dev
+      --ip 0.0.0.0
+      --db-filename /data/temporal.db
+    ports:
+      - "7233:7233"
+      - "8233:8233"
+    volumes:
+      - temporal_data:/data
+    restart: unless-stopped
+
+  middleware-app:
+    image: alan1612/middleware-chat-webhook:v1.0.0
+    ports:
+      - "3000:3000"
+      - "8080:8080"
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - WEBHOOK_PORT=3000
+      - DASHBOARD_PORT=8080
+      - LOG_RETENTION_DAYS=10
+    volumes:
+      - app_data:/app/data
+    depends_on:
+      - temporal
+    restart: unless-stopped
+
+  middleware-worker:
+    image: alan1612/middleware-chat-webhook:v1.0.0
+    command: ["node", "worker.js"]
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - CHROME_PATH=/home/pptruser/.cache/puppeteer/chrome/linux-131.0.6778.204/chrome-linux64/chrome
+    volumes:
+      - app_data:/app/data
+    depends_on:
+      - temporal
+    restart: unless-stopped
+
+volumes:
+  temporal_data:
+  app_data:
 ```
 
+### 2. Start the Stack
 
-## Prasyarat Sistem
-- Node.js v18+ (dengan "type": "module" di package.json)
-
-- Chromium Browser terpasang di /usr/bin/chromium-browser
-
-- PM2 (npm install -g pm2)
-
-- Temporal CLI terpasang di /usr/local/bin/temporal
-
-# Konfigurasi (config.json)
-Pastikan file config.json tersedia di root direktori proyek dengan format berikut:
-
-```JSON
-{
-  "PORT": 3000,
-  "GOOGLE_CHAT_WEBHOOK_URL": "[https://chat.googleapis.com/v1/spaces/XXXX/messages?key=YYYY&token=ZZZZ](https://chat.googleapis.com/v1/spaces/XXXX/messages?key=YYYY&token=ZZZZ)",
-  "IMGBB_API_KEY": "your_imgbb_api_key",
-  "ENGINEER_MENTION": "<users/all>"
-}
+```bash
+docker compose pull && docker compose up -d
 ```
 
-# Instalasi & Menjalankan Layanan
-  1. Install Dependensi Node.js:
+### 3. Access the UI
 
-```Bash
-npm install
+| Service | URL | Description |
+| :--- | :--- | :--- |
+| **Webhook Registry** | `http://localhost:8080/webhooks` | Add, enable/disable, and copy webhook URLs |
+| **Live Tester** | `http://localhost:8080/tester` | Trigger test alerts manually |
+| **Execution Logs** | `http://localhost:8080/logs` | View status (`QUEUED` / `COMPLETED`) and screenshot links |
+| **Temporal UI** | `http://localhost:8233` | Inspect workflows, retries, and task queues |
+
+### 4. Configure Uptime Kuma
+
+1. Open **Settings → Notifications → Setup Notification**.
+2. Set **Notification Type** to **`Webhook`**.
+3. Set **Post URL** to **`http://<HOST_IP>:3000/webhook/<slug>`** *(use your host/LAN IP, not `localhost`, if Uptime Kuma runs inside Docker)*.
+4. Set **HTTP Method** to **`POST`**.
+5. Set **Request Body** to **`Preset - application/json`**.
+6. Click **Test** and **Save**.
+
+---
+
+## Configuration (Environment Variables)
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `TEMPORAL_ADDRESS` | `temporal:7233` | Temporal server gRPC endpoint |
+| `WEBHOOK_PORT` | `3000` | HTTP port for incoming Uptime Kuma webhooks |
+| `DASHBOARD_PORT` | `8080` | HTTP port for the Web Dashboard |
+| `LOG_RETENTION_DAYS` | `10` | Days before old SQLite logs are auto-pruned |
+| `CHROME_PATH` | `/home/pptruser/.cache/puppeteer/chrome/linux-131.0.6778.204/chrome-linux64/chrome` | Explicit Chromium binary path used by Puppeteer inside the container |
+
+---
+
+## Common Operations
+
+```bash
+# Check container status
+docker compose ps
+
+# Follow worker logs
+docker compose logs -f middleware-worker
+
+# Update to latest image
+docker compose pull && docker compose up -d
+
+# Stop all services
+docker compose down
 ```
 
-  2. Jalankan Seluruh Layanan via PM2:
+---
 
-```Bash
-pm2 start ecosystem.config.cjs
-pm2 save
+## Developer Guide
+
+### Project Structure
+
+| File / Directory | Purpose |
+| :--- | :--- |
+| `middle-server.js` | Express API for webhooks (`:3000`), Dashboard backend (`:8080`), and 24-hour SQLite log auto-pruning |
+| `worker.js` | Temporal worker polling `uptime-kuma-sre-queue` |
+| `workflows.js` | Temporal workflow definition and Google Chat card template |
+| `activities.js` | Puppeteer screenshot capture and image upload logic |
+| `db.js` | SQLite schema and database helpers (`/app/data/app.db`) |
+| `public/` | Static Dashboard UI (`webhooks.html`, `tester.html`, `logs.html`) |
+| `Dockerfile` | Based on `ghcr.io/puppeteer/puppeteer:23.11.1` with preconfigured `CHROME_PATH` and `pptruser` ownership |
+
+### Local Build & Run
+
+```bash
+git clone <YOUR_REPO_URL>
+cd middleware-chat-webhook
+docker compose up -d --build
 ```
 
-Perintah ini menjalankan 3 proses sekaligus:
+### Customizing Google Chat Card Format
 
-- temporal-server: Server Temporal lokal dengan penyimpanan persisten SQLite (./temporal-state.db).
+Edit `workflows.js` (header text & card footer message), then rebuild and restart the worker:
 
-- sre-worker: Worker Node.js yang mendengarkan queue uptime-kuma-sre-queue (dibatasi maksimal 2 proses Chromium bersamaan).
-
-- sre-webhook-receiver: Endpoint Express pada port 3000.
-
-## Operasional & Monitoring
-## Cek Status Proses PM2
-```Bash
-pm2 status
-pm2 logs sre-worker sre-webhook-receiver --lines 30
+```bash
+docker compose up -d --build middleware-worker
 ```
 
-## Verifikasi Antrean & Worker Temporal
-``` Bash
-# Cek daftar workflow yang berjalan atau selesai
-temporal workflow list
+### Building & Pushing a New Release (Docker Hub)
 
-# Pastikan worker aktif polling pada task queue
-temporal task-queue describe --task-queue uptime-kuma-sre-queue
-``` 
+```bash
+docker login -u alan1612
 
-## Akses Web UI Temporal (via SSH Tunnel)
-Untuk memantau riwayat alert, durasi eksekusi, dan detail retry secara visual dari komputer lokal:
+docker tag middleware-chat-webhook-middleware-app:latest alan1612/middleware-chat-webhook:latest
+docker tag middleware-chat-webhook-middleware-app:latest alan1612/middleware-chat-webhook:v1.0.0
 
-```Bash
-ssh -L 8233:127.0.0.1:8233 alaneee@<IP-SERVER>
-```
-Buka http://localhost:8233 pada browser.
-
-# Uji Coba Webhook
-Kirim simulasi payload Uptime Kuma ke endpoint lokal:
-
-```Bash
-curl -X POST http://localhost:3000/webhook \
-  -H "Content-Type: application/json" \
-  -d '{
-    "msg": "Testing Temporal Queue",
-    "monitor": {
-      "id": 99,
-      "name": "Production Domain Check",
-      "url": "[https://example.com](https://example.com)"
-    }
-  }'
+docker push alan1612/middleware-chat-webhook:v1.0.0
+docker push alan1612/middleware-chat-webhook:latest
 ```
 
-# Mekanisme Ketahanan (Fault Tolerance)
-- Concurrency Control: maxConcurrentActivityTaskExecutions: 2 pada worker.js mencegah lonjakan penggunaan RAM/CPU akibat peluncuran puluhan instance Chromium secara bersamaan.
+### Deployment Notes
 
-- Step-Level Retry: Jika pengiriman ke Google Chat gagal karena gangguan jaringan sementara, Temporal otomatis mengulang hanya fungsi dispatchGoogleChat tanpa mengulang proses screenshot Chromium maupun upload ImgBB.
-
-- Auto-Cleanup: File tangkapan layar sementara di /tmp/ dihapus otomatis pada blok finally setelah proses unggah selesai.
+- **Security:** The dashboard (`:8080`) has no built-in authentication. Place it behind a reverse proxy (Nginx/Traefik/Cloudflare Tunnel) with Basic Auth or IP allowlisting before exposing it outside a private network.
+- **Kubernetes:** Works well with a single replica sharing a PVC for `/app/data` (or run `middleware-app` and `middleware-worker` as sidecar containers inside one Pod if using `ReadWriteOnce` storage). For multi-replica scaling, migrate SQLite to PostgreSQL.
+- **Serverless:** Because SQLite is local and the Temporal worker requires a long-running polling process, serverless platforms are not recommended without moving to a managed database and always-on worker configuration.
