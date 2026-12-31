@@ -1,7 +1,8 @@
-config.json
-*.bak
-*.png
-*config
-*temporal**
+node_modules/
+data/
 *.db
-temporal-state.db*
+*.db-shm
+*.db-wal
+*.bak*
+.env
+.DS_Store
