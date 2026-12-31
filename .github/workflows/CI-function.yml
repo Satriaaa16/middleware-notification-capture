@@ -1,16 +1,29 @@
-name: CI Test - Temporal Middleware
+name: CI/CD - Temporal Middleware
 
 on:
   push:
-    branches: 
-       - "**/hotfix"
-       - "**/feature"
-       
+    branches:
+      - main
+      - feature
+      - "**/feature"
+      - "**/hotfix"
+    tags:
+      - 'v*.*.*'
   pull_request:
-    branches: [ main ]
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  REGISTRY: docker.io
+  IMAGE_NAME: alan1612/middleware-chat-webhook
 
 jobs:
+  # ============================================================
+  # 1. CI: Syntax Check & Temporal Workflow Bundle (SEMUA BRANCH)
+  # ============================================================
   validate-code:
+    name: CI - Validate Code & Temporal Bundle
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -25,12 +38,12 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: 1. Syntax Check (Node.js)
+      - name: 1. Syntax Check (All JS files)
         run: |
-          node --check middle-server.js
-          node --check workflows.js
-          node --check activities.js
-          node --check worker.js
+          for file in *.js; do
+            echo "Checking $file..."
+            node --check "$file"
+          done
 
       - name: 2. Dry-Run Temporal Workflow Bundler
         run: |
@@ -40,3 +53,111 @@ jobs:
               console.log('✅ Temporal Workflow bundle valid!');
             });
           "
+
+  # ============================================================
+  # 2. FEATURE / HOTFIX / PR: Test Build, Push Tag Sementara,
+  #    Cek Metadata & Verifikasi Pull Image
+  # ============================================================
+  verify-feature-image:
+    name: CI - Verify Push, Metadata & Pull (Feature)
+    needs: validate-code
+    if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract temporary metadata (dev tag)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=dev-
+
+      - name: Build and push test image to Docker Hub
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify manifest, metadata & pull
+        run: |
+          TAG="dev-${GITHUB_SHA::7}"
+          FULL_IMAGE="${REGISTRY}/${IMAGE_NAME}:${TAG}"
+          echo "🔍 Checking manifest for ${FULL_IMAGE}..."
+          docker manifest inspect "${FULL_IMAGE}"
+
+          echo "⬇️ Testing fresh pull from Docker Hub..."
+          docker pull "${FULL_IMAGE}"
+
+          echo "📋 Inspecting image metadata & labels..."
+          docker image inspect "${FULL_IMAGE}" --format '{{json .Config.Labels}}'
+          docker image inspect "${FULL_IMAGE}" --format 'OS/Arch: {{.Os}}/{{.Architecture}}'
+
+          echo "🧪 Smoke test container files..."
+          docker run --rm --entrypoint sh "${FULL_IMAGE}" -c "node --version && ls -l /app/workflows.js /app/activities.js /app/worker.js"
+          echo "✅ Feature image verified (push, metadata, and pull OK)!"
+
+  # ============================================================
+  # 3. MAIN / RELEASE TAG: Langsung Push Production Image
+  # ============================================================
+  push-main-image:
+    name: CD - Push Production Image (Main / Tag)
+    needs: validate-code
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract Docker metadata (tags & labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
