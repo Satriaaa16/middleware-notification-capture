@@ -159,6 +159,7 @@ docker compose down
 | `activities.js` | Puppeteer screenshot capture and image upload logic |
 | `db.js` | SQLite schema and database helpers (`/app/data/app.db`) |
 | `public/` | Static Dashboard UI (`webhooks.html`, `tester.html`, `logs.html`) |
+| `.github/workflows/CI-function.yml` | Automated CI/CD pipeline (syntax check, Temporal dry-run, Docker Buildx & push) |
 | `Dockerfile` | Based on `ghcr.io/puppeteer/puppeteer:23.11.1` with preconfigured `CHROME_PATH` and `pptruser` ownership |
 
 ### Local Build & Run
@@ -177,7 +178,7 @@ Edit `workflows.js` (header text & card footer message), then rebuild and restar
 docker compose up -d --build middleware-worker
 ```
 
-### Building & Pushing a New Release (Docker Hub)
+### Building & Pushing a New Release (Docker Hub — Manual)
 
 ```bash
 docker login -u alan1612
@@ -188,6 +189,43 @@ docker tag middleware-chat-webhook-middleware-app:latest alan1612/middleware-cha
 docker push alan1612/middleware-chat-webhook:v1.0.0
 docker push alan1612/middleware-chat-webhook:latest
 ```
+
+### CI/CD Pipeline & Release Workflow (GitHub Actions)
+
+Repository uses **GitHub Actions** (`.github/workflows/CI-function.yml`) with **Buildx + GitHub Actions caching** and `npm` cache.
+
+**Required Repository Secrets** (*Settings → Secrets and variables → Actions → Repository secrets*):
+- `DOCKERHUB_USERNAME` (`alan1612`)
+- `DOCKERHUB_TOKEN` (Docker Hub Personal Access Token with **Read & Write** permission)
+
+**Pipeline Behavior:**
+
+| Event / Branch | Jobs Run | Docker Hub Tags |
+| :--- | :--- | :--- |
+| Push to `feature`, `**/feature`, or `**/hotfix` | `validate-code` → `verify-feature-image` (manifest, metadata, fresh pull & smoke test) | `dev-<sha>` |
+| Push to `main` | `validate-code` → `push-main-image` | `latest`, `sha-<sha>` |
+| Push Git tag `v*.*.*` | `validate-code` → `push-main-image` | `vX.Y.Z`, `X.Y`, `sha-<sha>` |
+
+**Adding Features & Releasing a New Version:**
+
+1. Create a feature branch:
+   ```bash
+   git checkout -b <nama-fitur>/feature
+   ```
+2. Commit and push the feature branch (triggers CI check & `dev-<sha>` verification):
+   ```bash
+   git add .
+   git commit -m "feat: describe your change"
+   git push -u origin <nama-fitur>/feature
+   ```
+3. Verify GitHub Actions are green, test the `dev-<sha>` image if needed, then open a **Pull Request** and **Merge into `main`** (automatically updates `latest`).
+4. Create and push a release tag on `main`:
+   ```bash
+   git checkout main && git pull origin main
+   git tag v1.1.0
+   git push origin v1.1.0
+   ```
+5. *(Optional)* Go to **GitHub → Releases → Draft a new release**, select tag `v1.1.0`, click **Generate release notes**, and publish.
 
 ### Deployment Notes
 
