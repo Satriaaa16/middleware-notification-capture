@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Tester - SRE Middleware</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <nav class="bg-slate-900 border-b border-slate-800 px-6 py-4 flex items-center justify-between">
+    <div class="font-bold text-lg text-sky-400">SRE Webhook Middleware</div>
+    <div class="flex gap-4 text-sm">
+      <a href="/webhooks" class="text-slate-400 hover:text-white pb-1">1. Registry</a>
+      <a href="/tester" class="text-sky-400 font-semibold border-b-2 border-sky-400 pb-1">2. Live Tester</a>
+      <a href="/logs" class="text-slate-400 hover:text-white pb-1">3. Isolated Logs</a>
+    </div>
+  </nav>
+
+  <main class="max-w-3xl mx-auto p-6">
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
+      <h2 class="text-lg font-semibold">Trigger Middleware Webhook</h2>
+      <form id="testForm" class="space-y-4">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Target Route</label>
+          <select id="slug" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm"></select>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Monitor Name</label>
+            <input id="monitorName" value="Production Domain Check" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Target URL (Screenshot)</label>
+            <input id="siteUrl" value="https://example.com" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Alert Message</label>
+          <input id="msg" value="Testing Temporal Queue via Web UI" required class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <button type="submit" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-5 py-2 rounded-lg text-sm">
+          Send Test Alert
+        </button>
+      </form>
+
+      <div id="resultBox" class="hidden bg-slate-950 border border-slate-800 rounded-lg p-4 text-xs font-mono whitespace-pre-wrap"></div>
+    </section>
+  </main>
+
+  <script>
+    async function loadRoutes() {
+      const res = await fetch('/api/webhooks');
+      const items = await res.json();
+      const select = document.getElementById('slug');
+      if (!items.length) {
+        select.innerHTML = '<option value="">No routes available — register one first</option>';
+        return;
+      }
+      select.innerHTML = items.map(w => `<option value="${w.slug}">${w.name} (/webhook/${w.slug})</option>`).join('');
+    }
+
+    document.getElementById('testForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const slug = document.getElementById('slug').value;
+      const box = document.getElementById('resultBox');
+      box.classList.remove('hidden');
+      box.textContent = 'Sending...';
+
+      const res = await fetch(`/api/test/${slug}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          msg: document.getElementById('msg').value,
+          monitor: {
+            id: Math.floor(Math.random() * 1000),
+            name: document.getElementById('monitorName').value,
+            url: document.getElementById('siteUrl').value
+          }
+        })
+      });
+      const data = await res.json();
+      box.innerHTML = `${JSON.stringify(data, null, 2)}\n\n<a href="/logs?slug=${encodeURIComponent(slug)}" class="text-sky-400 underline">View in Isolated Logs →</a>`;
+    });
+
+    loadRoutes();
+  </script>
+</body>
+</html>

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Isolated Logs - SRE Middleware</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <nav class="bg-slate-900 border-b border-slate-800 px-6 py-4 flex items-center justify-between">
+    <div class="font-bold text-lg text-sky-400">SRE Webhook Middleware</div>
+    <div class="flex gap-4 text-sm">
+      <a href="/webhooks" class="text-slate-400 hover:text-white pb-1">1. Registry</a>
+      <a href="/tester" class="text-slate-400 hover:text-white pb-1">2. Live Tester</a>
+      <a href="/logs" class="text-sky-400 font-semibold border-b-2 border-sky-400 pb-1">3. Isolated Logs</a>
+    </div>
+  </nav>
+
+  <main class="max-w-6xl mx-auto p-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-lg font-semibold">Execution Logs</h2>
+      <div class="flex gap-2">
+        <select id="filterSlug" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm"></select>
+        <button onclick="loadLogs()" class="bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg text-sm">Refresh</button>
+      </div>
+    </div>
+
+    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
+      <table class="w-full text-sm text-left">
+        <thead class="bg-slate-950 text-slate-400 text-xs uppercase">
+          <tr>
+            <th class="px-4 py-3">Time</th>
+            <th class="px-4 py-3">Route</th>
+            <th class="px-4 py-3">Workflow ID</th>
+            <th class="px-4 py-3">Status</th>
+            <th class="px-4 py-3">Detail / Error</th>
+          </tr>
+        </thead>
+        <tbody id="logRows" class="divide-y divide-slate-800"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const initialSlug = params.get('slug') || '';
+
+    async function loadRoutes() {
+      const res = await fetch('/api/webhooks');
+      const items = await res.json();
+      const select = document.getElementById('filterSlug');
+      select.innerHTML = '<option value="">All Routes</option>' + items.map(w =>
+        `<option value="${w.slug}" ${w.slug === initialSlug ? 'selected' : ''}>${w.name} (${w.slug})</option>`
+      ).join('');
+    }
+
+    async function loadLogs() {
+      const slug = document.getElementById('filterSlug').value;
+      const url = slug ? `/api/logs?slug=${encodeURIComponent(slug)}` : '/api/logs';
+      const res = await fetch(url);
+      const rows = await res.json();
+      const tbody = document.getElementById('logRows');
+
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="px-4 py-6 text-center text-slate-500">No logs yet.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = rows.map(r => {
+        const badge = r.status === 'COMPLETED'
+          ? 'bg-emerald-900/60 text-emerald-300'
+          : r.status === 'FAILED'
+            ? 'bg-rose-900/60 text-rose-300'
+            : 'bg-amber-900/60 text-amber-300';
+        return `
+          <tr class="hover:bg-slate-800/40">
+            <td class="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">${r.created_at}</td>
+            <td class="px-4 py-3 font-mono text-xs text-sky-400">${r.slug || '-'}</td>
+            <td class="px-4 py-3 font-mono text-xs">${r.workflow_id}</td>
+            <td class="px-4 py-3"><span class="text-xs px-2 py-0.5 rounded ${badge}">${r.status}</span></td>
+            <td class="px-4 py-3 text-xs">
+              ${r.error_message ? `<span class="text-rose-400">${r.error_message}</span>` : (r.site_url || 'OK')}
+              ${r.image_url ? ` <a href="${r.image_url}" target="_blank" class="text-sky-400 underline ml-2">Screenshot</a>` : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    document.getElementById('filterSlug').addEventListener('change', loadLogs);
+    loadRoutes().then(loadLogs);
+  </script>
+</body>
+</html>

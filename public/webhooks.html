@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Webhook Registry - SRE Middleware</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <nav class="bg-slate-900 border-b border-slate-800 px-6 py-4 flex items-center justify-between">
+    <div class="font-bold text-lg text-sky-400">SRE Webhook Middleware</div>
+    <div class="flex gap-4 text-sm">
+      <a href="/webhooks" class="text-sky-400 font-semibold border-b-2 border-sky-400 pb-1">1. Registry</a>
+      <a href="/tester" class="text-slate-400 hover:text-white pb-1">2. Live Tester</a>
+      <a href="/logs" class="text-slate-400 hover:text-white pb-1">3. Isolated Logs</a>
+    </div>
+  </nav>
+
+  <main class="max-w-5xl mx-auto p-6 space-y-8">
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+      <h2 class="text-lg font-semibold mb-4">Register New Webhook Route</h2>
+      <form id="webhookForm" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Route Name</label>
+          <input id="name" required placeholder="e.g. Uptime Kuma Prod" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Slug (URL path: /webhook/:slug)</label>
+          <input id="slug" required placeholder="e.g. kuma" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
+        </div>
+
+        <!-- Auto-generated Post URL for Uptime Kuma -->
+        <div class="md:col-span-2 bg-slate-950 border border-slate-800 rounded-lg p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-[11px] uppercase tracking-wider text-slate-400">Generated Post URL (Paste ke Uptime Kuma)</div>
+            <code id="generatedUrl" class="text-sm text-emerald-400 break-all">http://localhost:3000/webhook/\&lt\;slug\&gt\;\</code\>
+          </div>
+          <button type="button" onclick="copyText(document.getElementById('generatedUrl').textContent, this)" class="shrink-0 bg-slate-800 hover:bg-slate-700 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-700">
+            Copy URL
+          </button>
+        </div>
+
+        <div class="md:col-span-2">
+          <label class="block text-xs text-slate-400 mb-1">Google Chat Webhook URLs (1 URL per line)</label>
+          <textarea id="google_chat_urls" required rows="3" placeholder="https://chat.googleapis.com/v1/spaces/..." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono"></textarea>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">ImgBB API Key (optional)</label>
+          <input id="imgbb_api_key" placeholder="Your ImgBB API Key" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Engineer Mention</label>
+          <input id="engineer_mention" value="<users/all>" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <div class="md:col-span-2">
+          <button type="submit" class="bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-5 py-2 rounded-lg text-sm">
+            Save Webhook Route
+          </button>
+          <span id="formMsg" class="ml-3 text-xs"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-6">
+      <h2 class="text-lg font-semibold mb-4">Registered Routes</h2>
+      <div id="list" class="space-y-3"></div>
+    </section>
+  </main>
+
+  <script>
+    const webhookPort = '3000';
+    const baseReceiver = `${location.protocol}//${location.hostname}:${webhookPort}`;
+    const slugInput = document.getElementById('slug');
+    const generatedUrlEl = document.getElementById('generatedUrl');
+
+    function updateGeneratedUrl() {
+      const slug = slugInput.value.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-') || '<slug>';
+      generatedUrlEl.textContent = `${baseReceiver}/webhook/${slug}`;
+    }
+
+    slugInput.addEventListener('input', updateGeneratedUrl);
+    updateGeneratedUrl();
+
+    async function copyText(text, btn) {
+      try {
+        await navigator.clipboard.writeText(text);
+        const orig = btn.textContent;
+        btn.textContent = 'Copied!';
+        setTimeout(() => btn.textContent = orig, 1500);
+      } catch {
+        prompt('Copy Post URL:', text);
+      }
+    }
+
+    async function loadWebhooks() {
+      const res = await fetch('/api/webhooks');
+      const items = await res.json();
+      const container = document.getElementById('list');
+      if (!items.length) {
+        container.innerHTML = '<p class="text-sm text-slate-500">No webhooks registered yet.</p>';
+        return;
+      }
+      container.innerHTML = items.map(w => {
+        const urls = JSON.parse(w.google_chat_urls || '[]');
+        const postUrl = `${baseReceiver}/webhook/${w.slug}`;
+        return `
+          <div class="bg-slate-950 border border-slate-800 rounded-lg p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold">${w.name}</span>
+                <span class="text-xs px-2 py-0.5 rounded bg-slate-800 text-emerald-400 font-mono">${postUrl}</span>
+                <button type="button" onclick="copyText('${postUrl}', this)" class="text-[11px] px-2 py-0.5 rounded border border-slate-700 hover:bg-slate-800">Copy</button>
+                <span class="text-xs px-2 py-0.5 rounded ${w.enabled ? 'bg-emerald-900/60 text-emerald-300' : 'bg-rose-900/60 text-rose-300'}">${w.enabled ? 'ENABLED' : 'DISABLED'}</span>
+              </div>
+              <div class="text-xs text-slate-400 mt-1">
+                Targets: ${urls.length} Google Chat URL(s) • Mention: <code>${w.engineer_mention}</code> • ImgBB: ${w.imgbb_api_key ? 'Configured' : 'None'}
+              </div>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="toggleWebhook(${w.id}, ${w.enabled ? 0 : 1})" class="text-xs px-3 py-1.5 rounded border border-slate-700 hover:bg-slate-800">${w.enabled ? 'Disable' : 'Enable'}</button>
+              <button onclick="deleteWebhook(${w.id})" class="text-xs px-3 py-1.5 rounded border border-rose-800 text-rose-400 hover:bg-rose-950">Delete</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    document.getElementById('webhookForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const urls = document.getElementById('google_chat_urls').value.split('\n').map(s => s.trim()).filter(Boolean);
+      const res = await fetch('/api/webhooks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: document.getElementById('name').value.trim(),
+          slug: document.getElementById('slug').value.trim().toLowerCase(),
+          google_chat_urls: urls,
+          imgbb_api_key: document.getElementById('imgbb_api_key').value.trim(),
+          engineer_mention: document.getElementById('engineer_mention').value.trim() || '<users/all>'
+        })
+      });
+      const data = await res.json();
+      const msg = document.getElementById('formMsg');
+      if (res.ok) {
+        msg.textContent = 'Saved!';
+        msg.className = 'ml-3 text-xs text-emerald-400';
+        e.target.reset();
+        document.getElementById('engineer_mention').value = '<users/all>';
+        updateGeneratedUrl();
+        loadWebhooks();
+      } else {
+        msg.textContent = data.error || 'Error saving webhook';
+        msg.className = 'ml-3 text-xs text-rose-400';
+      }
+    });
+
+    async function toggleWebhook(id, enabled) {
+      await fetch(`/api/webhooks/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: Boolean(enabled) })
+      });
+      loadWebhooks();
+    }
+
+    async function deleteWebhook(id) {
+      if (!confirm('Delete this webhook and its logs?')) return;
+      await fetch(`/api/webhooks/${id}`, { method: 'DELETE' });
+      loadWebhooks();
+    }
+
+    loadWebhooks();
+  </script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+services:
+  temporal:
+    image: temporalio/temporal:latest
+    user: "0:0"
+    command: >
+      server start-dev
+      --ip 0.0.0.0
+      --db-filename /data/temporal.db
+    ports:
+      - "7233:7233"
+      - "8233:8233"
+    volumes:
+      - temporal_data:/data
+    restart: unless-stopped
+
+  middleware-app:
+    image: alan1612/middleware-chat-webhook:v1.0.0
+    ports:
+      - "3000:3000"
+      - "8080:8080"
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - WEBHOOK_PORT=3000
+      - DASHBOARD_PORT=8080
+      - LOG_RETENTION_DAYS=10
+    volumes:
+      - app_data:/app/data
+    depends_on:
+      - temporal
+    restart: unless-stopped
+
+  middleware-worker:
+    image: alan1612/middleware-chat-webhook:v1.0.0
+    command: ["node", "worker.js"]
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - CHROME_PATH=/home/pptruser/.cache/puppeteer/chrome/linux-131.0.6778.204/chrome-linux64/chrome
+    volumes:
+      - app_data:/app/data
+    depends_on:
+      - temporal
+    restart: unless-stopped
+
+volumes:
+  temporal_data:
+  app_data:
