@@ -172,3 +172,24 @@ function flushOldLogs() {
 }
 flushOldLogs();
 setInterval(flushOldLogs, 24 * 60 * 60 * 1000);
+
+// Graceful shutdown
+const shutdown = (signal) => {
+  console.log(`[middle-server] Received ${signal}, closing servers...`);
+  try {
+    if (typeof webhookServer !== 'undefined' && webhookServer?.close) {
+      webhookServer.close();
+    }
+    if (typeof dashboardServer !== 'undefined' && dashboardServer?.close) {
+      dashboardServer.close();
+    }
+    if (typeof db !== 'undefined' && db?.close) {
+      db.close();
+    }
+  } finally {
+    process.exit(0);
+  }
+};
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
