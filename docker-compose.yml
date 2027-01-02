@@ -1,6 +1,7 @@
 services:
   temporal:
     image: temporalio/temporal:latest
+    pull_policy: if_not_present
     user: "0:0"
     command: >
       server start-dev
@@ -15,6 +16,8 @@ services:
 
   middleware-app:
     image: alan1612/middleware-chat-webhook:v1.0.0
+    pull_policy: if_not_present
+    stop_grace_period: 15s
     ports:
       - "3000:3000"
       - "8080:8080"
@@ -31,6 +34,8 @@ services:
 
   middleware-worker:
     image: alan1612/middleware-chat-webhook:v1.0.0
+    pull_policy: if_not_present
+    stop_grace_period: 30s
     command: ["node", "worker.js"]
     environment:
       - TEMPORAL_ADDRESS=temporal:7233

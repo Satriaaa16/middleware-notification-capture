@@ -25,3 +25,18 @@ run().catch((err) => {
   console.error('[WORKER FATAL]', err);
   process.exit(1);
 });
+
+// Graceful shutdown
+const shutdown = async (signal) => {
+  console.log(`[worker] Received ${signal}, shutting down gracefully...`);
+  try {
+    if (typeof worker !== 'undefined' && worker?.shutdown) {
+      await worker.shutdown();
+    }
+  } finally {
+    process.exit(0);
+  }
+};
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
